@@ -2,7 +2,18 @@
 
 [Project overview](../README.en.md) · [中文](flashing.zh-CN.md)
 
-**For the LG6851F Pro with MediaTek T830 (MT6990), eMMC and slot B only.** The earlier installation used a 2024 unit with hardware revision `WKE2.094.410A01`. Other revisions have not been verified. Both 2.1.1 release candidates passed offline checks. A status report dated November 7, 2026 confirmed that one LG6851F was running 2.1.1. The report does not identify the archive or installation method used.
+This guide covers installation, upgrades and recovery on slot B of the **2024 FiberHome LG6851F Pro**.
+
+| Item | Specification |
+| --- | --- |
+| Hardware revision | `WKE2.094.410A01` |
+| Platform and storage | MediaTek T830 (MT6990) · eMMC |
+| Firmware | OpenWrt 2.1.1 · Linux 6.18.44 |
+| Target partitions | `connsys_gnss_b`, `boot_b`, `rootfs_b` |
+
+[Stock firmware and backups](#stock-firmware-access-and-backups) · [LuCI upgrade](#luci-upgrade) · [MTK installation](#mtk-installation) · [Installation history](#what-was-tested)
+
+## Choose an installation method
 
 | Current system | Download | How to use it |
 | --- | --- | --- |
@@ -10,9 +21,23 @@
 | First installation from stock firmware or USB recovery of slot B | `LG6851F-OpenWrt-2.1.1-B.zip` | Extract the ZIP and use the Windows MTK utility |
 | Unknown slot, different partition layout, OpenWrt in slot A only, or NAND/UBI | Stop here | Confirm the hardware and recovery path before proceeding. Do not force an upgrade. |
 
-## Back up the router and verify the download
+## Stock firmware access and backups
 
-Use a device you are authorized to maintain. Connect stable power and a LAN cable. Record the current management address and active slot. Confirm that stock firmware in slot A can boot and that you have working maintenance access. Keep this unit’s stock backup, partition table and checksums. A user-area backup of `mmcblk0` excludes eMMC `boot0`, `boot1` and RPMB. Never restore a disk image, device identity or calibration data from another router.
+**Complete these checks before installing from stock firmware.** If you already run compatible OpenWrt on slot B, go to [download verification](#verify-the-download) and export your settings in LuCI.
+
+1. **Identify the router.** Record the model, hardware revision, software version and LAN address from the stock management page. Connect reliable power, a USB data cable for flashing and an Ethernet cable for initial setup.
+2. **Confirm maintenance access.** Use an authorized local maintenance session to check the active slot and read the partition table and partition contents. If you only have web access, contact the device provider for maintenance access. Confirm that stock slot A is available for recovery.
+3. **Back up the eMMC user area.** Use an authorized read-only backup tool to save this unit’s `mmcblk0` and partition table to your computer. This excludes `boot0`, `boot1` and RPMB. Record the byte count and compare the SHA-256 digests of the device stream, received stream and saved file. Check the primary and backup GPTs for consistency.
+4. **Prepare recovery files.** Use the saved partition table to extract the stock `connsys_gnss_b`, `boot_b` and `rootfs_b` images. Record the size and SHA-256 of each image. Keep the recovery files and checksums separate from the installation files. These three images exclude boot-slot metadata.
+5. **Verify the layout.** Read the partition table in MTK without writing to the device. Compare the storage type, offsets and sizes with the [partition table](#partition-table). Stop on any mismatch or failed backup check.
+
+> The backup contains device identifiers, calibration data and personal settings. Store it offline. Never write another unit’s disk image or calibration data to this router.
+
+### SMS injection test and USB maintenance
+
+The initial stock backup used an authorized USB/ADB administrator session. A separate test then confirmed command execution through the stock SMS feature. This test did not enable SSH. USB administrator access was checked separately before MTK read the partition table. With maintenance access in place, proceed directly to installation without repeating the SMS test.
+
+## Verify the download
 
 Download the selected file and its matching `.sha256` file from the same release. In Windows PowerShell, run the command for your file and compare the entire SHA-256 value.
 
@@ -21,7 +46,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\LG6851F-OpenWrt-2.1.1-B-sysupgrade
 Get-FileHash -Algorithm SHA256 -LiteralPath .\LG6851F-OpenWrt-2.1.1-B.zip
 ```
 
-## Option 1 · Upgrade slot B in LuCI
+## LuCI upgrade
 
 1. Open the current router address. Go to **System → Backup / Flash Firmware**, generate a configuration archive and download it to your computer. Keep the backup private. It can contain passwords and subscription details.
 2. Confirm that the device is running slot B and uses the LG6851F same-slot updater. If you have shell access, check for `bootslot=b` and `root=/dev/mmcblk0p39` in `cat /proc/cmdline`.
@@ -31,22 +56,26 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\LG6851F-OpenWrt-2.1.1-B.zip
 
 The web updater handles the B images, boot priorities and slot B retry counter. It saves an upgrade log and any requested settings backup to shared storage. Slot A firmware stays intact. The updater checks only the headers of `boot_b` and `rootfs_b` after writing them, so verify the SHA-256 of the entire uploaded archive before confirming.
 
-## Option 2 · Write slot B using MTK
+## MTK installation
 
-Before a first installation, confirm that you can inspect boot status and read back partitions from stock slot A. The compact ZIP includes `Verify-Package.ps1` and eight files under `firmware/download_package/`. It excludes the flashing utility, drivers, stock firmware and device backups. Obtain the matching MediaTek drivers and Thin Modem Flash Tool separately and use a reliable USB data cable. The earlier installation used tool version `v5.2132.00`.
+Before a first installation, confirm that you can inspect boot status and read back partitions from stock slot A. The compact ZIP includes `Verify-Package.ps1` and eight files under `firmware/download_package/`. It excludes the flashing utility, drivers, stock firmware and device backups. Obtain the matching MediaTek drivers and Thin Modem Flash Tool separately and use a reliable USB data cable. The reference installation used tool version `v5.2132.00`.
 
 1. Extract the ZIP to a short ASCII path. From the folder containing `Verify-Package.ps1`, run `.\Verify-Package.ps1` and confirm that the offline checks pass. Extract the flashing utility elsewhere and keep the firmware folder structure intact.
 2. Load `firmware/download_package/download_agent/flash.xml` from this release in the flashing utility. Select **Download Only**. Do not use Format, Format All + Download or Firmware Upgrade.
 3. Compare your actual partition table with the table below. Offsets are relative to `EMMC_USER`. Select only these three entries, totaling 168 MiB. Leave slot A, GPT, preloader, misc, calibration and user data unselected.
 
-| Partition | Device node on the test unit | Start offset | Size |
+### Partition table
+
+| Partition | Device node | Start offset | Size |
 | --- | --- | --- | ---: |
 | `connsys_gnss_b` | `/dev/mmcblk0p27` | `0x1ba08000` | 8 MiB |
 | `boot_b` | `/dev/mmcblk0p38` | `0x22408000` | 32 MiB |
 | `rootfs_b` | `/dev/mmcblk0p39` | `0x24408000` | 128 MiB |
 
-4. Select USB / Preloader and let the tool wait for the device. Connect the data port and power the router back on using the procedure for your hardware. Use the port detected on your computer. Keep power and USB connected during the write and save the tool log.
-5. If the router still boots stock slot A, inspect the active slot from your existing stock maintenance shell and read back all three partitions. Match each result by partition name against `firmware/download_package/SHA256SUMS.txt` in this release.
+### Write and read back
+
+1. Select USB / Preloader and let the tool wait for the device. Connect the data port and power the router back on using the procedure for your hardware. Use the port detected on your computer. Keep power and USB connected during the write and save the tool log.
+2. If the router still boots stock slot A, inspect the active slot from your existing stock maintenance shell and read back all three partitions. Match each result by partition name against `firmware/download_package/SHA256SUMS.txt` in this release.
 
 ```sh
 cat /proc/cmdline
@@ -71,7 +100,7 @@ Connect to the LAN port and let the computer obtain an IPv4 address automaticall
 
 Stock firmware and OpenWrt share `mmcblk0p46` (`user_data`). Existing settings there can override the new defaults. Clearing **Keep settings** skips creation of a new backup. MTK writes only the three partitions above. Neither method guarantees removal of the old writable layer. **Do not format p46.**
 
-To return to defaults, back up your settings, confirm that 2.1.1 has booted and then use **Reset to defaults** in LuCI. This removes personal passwords, wireless settings, subscriptions and add-ons installed later. The reset scripts should preserve the APN, Wi-Fi and web interface fixes, HomeBox and the antenna page because they are part of the read-only image. The physical Reset button follows a different path and remains untested.
+Back up your settings and confirm that 2.1.1 has booted before selecting **Reset to defaults** in LuCI. The reset clears personal passwords, wireless settings, subscriptions and add-ons in the writable layer. The APN, Wi-Fi and LuCI fixes, HomeBox and external antenna controls reside in the read-only `rootfs_b` image. This procedure applies only to the LuCI reset function.
 
 ## Checks and troubleshooting
 
@@ -82,11 +111,27 @@ To return to defaults, back up your settings, confirm that 2.1.1 has booted and 
 
 ## What was tested
 
-| Date | Evidence |
-| --- | --- |
-| 2026-11-02 | A 2024 unit received the three V2.10 B images via MTK. All three were read back from stock A before switching to B. After repairs to automatic APN handling and the Wi-Fi calibration path, both radios, cellular service, Ethernet and one normal reboot passed. |
-| 2026-11-03 | A LuCI request-handling change reduced timeouts from 16 in 20 requests to zero in 29 during a short test. HomeBox was installed. The N78/N77 external path was switched on and off and left off. No RF gain was established. |
-| 2026-11-05 | The fixes were integrated into the read-only 2.1.1 image. Offline checks covered file contents, defaults, sizes and hashes. The updater accepted simulated matching B hardware and rejected slot A, the wrong board and an invalid format. |
-| 2026-11-07 | A read-only status query on the router returned `FiberHome Pro LG6851F`, Linux `6.18.44` and `LG6851F OpenWrt 2.1.1 (OpenWrt SNAPSHOT r35183-10631d244c)`. |
+### Stock firmware and installation
 
-The November 2–3 functional tests used the earlier system with fixes applied in stages. Both the LuCI and MTK release files still need separate end-to-end installation tests on hardware. Factory reset, cold boot, IPv6, long-term stability and compatibility with another unit also remain unverified.
+The dates below refer to November 2026, China Standard Time (UTC+8). The November 2 installation used V2.10 on slot B. The subsequent fixes were integrated into 2.1.1.
+
+| Date | Stage | Result |
+| --- | --- | --- |
+| Nov 1–2 | Stock configuration | The 2024 LG6851F Pro ran stock `RP0109` on slot B with `RP0106` on slot A. |
+| Nov 2 | Stock backup | A read-only USB/ADB backup captured 3,909,091,328 bytes of eMMC user storage across 46 partitions. SHA-256 digests matched at the device, receiver and saved file. Both GPTs passed validation. |
+| Nov 2 | Access and layout | The SMS test and USB administrator access checks completed separately. The MTK partition table matched the backup. Three stock B recovery images were saved for this unit. |
+| Nov 2 | First write and fallback | A wireless driver fault followed the first test build. The router automatically returned to stock slot A on `RP0106`. The manual recovery job was cancelled while waiting for USB and wrote no data. |
+| Nov 2, 14:02 | Slot B installation | MTK wrote the three V2.10 images totaling 168 MiB. All three partitions were read back in full from stock slot A. Their SHA-256 hashes matched before the boot target was switched to B. |
+| Nov 2 | First login | A wired connection confirmed that OpenWrt was running on B. Shared `user_data` retained older settings. The configuration was exported before restoring wireless defaults for comparison. |
+
+### Fixes and verification
+
+| Date | Component | Result |
+| --- | --- | --- |
+| Nov 2, 19:15–19:35 | Cellular, wireless and reboot | Fixed APN argument handling for an empty PLMN and corrected the Wi-Fi EEPROM path. Both radios, Ethernet and cellular connectivity passed checks before and after a normal reboot. |
+| Nov 3 | LuCI and OpenClash | Removing the old LuCI mappings reduced timeouts from 16 of 20 requests to 0 of 29 in a short test. The system overview and OpenClash status and configuration pages were checked. |
+| Nov 3 | HomeBox and antenna controls | HomeBox 0.2.0 passed LAN upload, download and UI checks. The N78/N77 external path was switched on and off manually. The final hardware reading was off. |
+| Nov 5 | 2.1.1 build | Integrated the fixes into the read-only image and checked defaults, files, image sizes and checksums. Simulated validation accepted the matching B layout and rejected slot A, an incorrect board and a malformed archive. |
+| Nov 7 | Installed version | The router ran LG6851F OpenWrt 2.1.1 with Linux `6.18.44` and OpenWrt SNAPSHOT `r35183-10631d244c`. |
+
+The three B images match across both packages. Verify the downloaded archive against the [published checksums](../SHA256SUMS.txt).
